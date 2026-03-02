@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>2048 3D Vivid Final</title>
+<style>
+body{
+ margin:0;
+ overflow:hidden;
+ background:#111;
+ font-family:Arial;
+}
+#score{
+ position:absolute;
+ top:20px;
+ left:50%;
+ transform:translateX(-50%);
+ color:#fff;
+ font-size:28px;
+ font-weight:bold;
+}
+#buttons{
+ position:absolute;
+ bottom:20px;
+ left:50%;
+ transform:translateX(-50%);
+ display:grid;
+ grid-template-columns:60px 60px 60px;
+ grid-template-rows:60px 60px;
+ gap:10px;
+}
+button{
+ font-size:24px;
+ border:none;
+ border-radius:10px;
+ background:#ff4da6;
+ color:#fff;
+ cursor:pointer;
+}
+button:active{ transform:scale(0.95); }
+</style>
+</head>
+<body>
+
+<div id="score">SCORE : 0</div>
+
+<div id="buttons">
+ <div></div>
+ <button onclick="move('up')">↑</button>
+ <div></div>
+ <button onclick="move('left')">←</button>
+ <button onclick="move('down')">↓</button>
+ <button onclick="move('right')">→</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,0.1,100);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+camera.position.set(0,8,0);
+camera.lookAt(0,0,0);
+
+scene.add(new THREE.AmbientLight(0xffffff,0.7));
+scene.add(new THREE.DirectionalLight(0xffffff,0.6));
+
+let board=[], meshes=[], score=0;
+let glowTargets=[];
+
+// 初期化
+function initBoard(){
+ board=Array(4).fill().map(()=>Array(4).fill(0));
+ meshes=Array(4).fill().map(()=>Array(4).fill(null));
+ addRandom(); addRandom();
+ draw();
+}
+
+function addRandom(){
+ let empty=[];
+ for(let i=0;i<4;i++)
+  for(let j=0;j<4;j++)
+   if(board[i][j]==0) empty.push([i,j]);
+ if(!empty.length)return;
+ let [r,c]=empty[Math.floor(Math.random()*empty.length)];
+ board[r][c]=Math.random()<0.9?2:4;
+}
+
+// ビビッド色
+function vividColor(val){
+ const level=Math.log2(val);
+ const hue=(level*40)%360;
+ return new THREE.Color(`hsl(${hue},90%,55%)`);
+}
+
+function makeTile(val,i,j){
+ const group=new THREE.Group();
+
+ const geo=new THREE.BoxGeometry(1,0.5,1);
+ const mat=new THREE.MeshStandardMaterial({
+  color:vividColor(val),
+  emissive:0x000000,
+  emissiveIntensity:0
+ });
+
+ const box=new THREE.Mesh(geo,mat);
+
+ // 枠線
+ const edges=new THREE.EdgesGeometry(geo);
+ const line=new THREE.LineSegments(edges,new THREE.LineBasicMaterial({color:0xffffff}));
+ box.add(line);
+
+ group.add(box);
+
+ // 数字（縁取り）
+ const canvas=document.createElement("canvas");
+ canvas.width=256; canvas.height=256;
+ const ctx=canvas.getContext("2d");
+ ctx.fillStyle="white";
+ ctx.font="bold 120px Arial";
+ ctx.textAlign="center";
+ ctx.textBaseline="middle";
+ ctx.strokeStyle="black";
+ ctx.lineWidth=10;
+ ctx.strokeText(val,128,128);
+ ctx.fillText(val,128,128);
+
+ const texture=new THREE.CanvasTexture(canvas);
+ const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture}));
+ sprite.scale.set(0.9,0.9,1);
+ sprite.position.y=0.4;
+ group.add(sprite);
+
+ group.userData.box=box;
+ return group;
+}
+
+function draw(){
+ for(let i=0;i<4;i++){
+  for(let j=0;j<4;j++){
+   if(meshes[i][j]){
+    scene.remove(meshes[i][j]);
+    meshes[i][j]=null;
+   }
+   if(board[i][j]!=0){
+    let tile=makeTile(board[i][j],i,j);
+    tile.position.set(j-1.5,0,i-1.5);
+    scene.add(tile);
+    meshes[i][j]=tile;
+   }
+  }
+ }
+
+ // 合体発光
+ glowTargets.forEach(([r,c])=>{
+  const tile=meshes[r][c];
+  if(tile){
+   const box=tile.userData.box;
+   box.material.emissive.set(0xffffff);
+   box.material.emissiveIntensity=4;
+   setTimeout(()=>{
+    box.material.emissiveIntensity=0;
+   },250);
+  }
+ });
+ glowTargets=[];
+}
+
+function updateScore(v){
+ score+=v;
+ document.getElementById("score").innerText="SCORE : "+score;
+}
+
+function mergeLine(line){
+ let arr=line.filter(v=>v);
+ let mergedIndex=[];
+ for(let i=0;i<arr.length-1;i++){
+  if(arr[i]==arr[i+1]){
+   arr[i]*=2;
+   updateScore(arr[i]);
+   arr[i+1]=0;
+   mergedIndex.push(i);
+  }
+ }
+ arr=arr.filter(v=>v);
+ while(arr.length<4) arr.push(0);
+ return {line:arr, merged:mergedIndex};
+}
+
+function move(dir){
+ let old=JSON.stringify(board);
+ glowTargets=[];
+
+ if(dir=="left"){
+  for(let i=0;i<4;i++){
+   let res=mergeLine(board[i]);
+   board[i]=res.line;
+   res.merged.forEach(idx=>glowTargets.push([i,idx]));
+  }
+ }
+
+ if(dir=="right"){
+  for(let i=0;i<4;i++){
+   let rev=board[i].slice().reverse();
+   let res=mergeLine(rev);
+   board[i]=res.line.reverse();
+   res.merged.forEach(idx=>glowTargets.push([i,3-idx]));
+  }
+ }
+
+ if(dir=="up"){
+  for(let j=0;j<4;j++){
+   let col=[board[0][j],board[1][j],board[2][j],board[3][j]];
+   let res=mergeLine(col);
+   for(let i=0;i<4;i++) board[i][j]=res.line[i];
+   res.merged.forEach(idx=>glowTargets.push([idx,j]));
+  }
+ }
+
+ if(dir=="down"){
+  for(let j=0;j<4;j++){
+   let col=[board[0][j],board[1][j],board[2][j],board[3][j]].reverse();
+   let res=mergeLine(col);
+   let final=res.line.reverse();
+   for(let i=0;i<4;i++) board[i][j]=final[i];
+   res.merged.forEach(idx=>glowTargets.push([3-idx,j]));
+  }
+ }
+
+ if(JSON.stringify(board)!=old){
+  addRandom();
+  draw();
+ }
+}
+
+// キー操作
+document.addEventListener("keydown",e=>{
+ let k=e.key.toLowerCase();
+ if(k=="arrowup"||k=="w")move("up");
+ if(k=="arrowdown"||k=="s")move("down");
+ if(k=="arrowleft"||k=="a")move("left");
+ if(k=="arrowright"||k=="d")move("right");
+});
+
+// スワイプ
+let sx=0,sy=0;
+document.addEventListener("touchstart",e=>{
+ const t=e.touches[0];
+ sx=t.clientX; sy=t.clientY;
+},{passive:true});
+
+document.addEventListener("touchend",e=>{
+ const t=e.changedTouches[0];
+ const dx=t.clientX-sx;
+ const dy=t.clientY-sy;
+ if(Math.max(Math.abs(dx),Math.abs(dy))<30)return;
+ if(Math.abs(dx)>Math.abs(dy)){
+  if(dx>0)move("right"); else move("left");
+ }else{
+  if(dy>0)move("down"); else move("up");
+ }
+},{passive:true});
+
+// グリッド線
+const grid=new THREE.GridHelper(4,4,0xffffff,0xffffff);
+grid.position.y=-0.26;
+scene.add(grid);
+
+function animate(){
+ requestAnimationFrame(animate);
+ renderer.render(scene,camera);
+}
+animate();
+
+initBoard();
+
+</script>
+</body>
+</html>
